@@ -721,5 +721,13 @@ if regs:
     df_tabla = pd.DataFrame(regs)[["num", "estacion", "fecha", "hora", "caja", "guia", "consignatario", "peso", "canal", "observacion"]]
     if solo_rojo:
         df_tabla = df_tabla[df_tabla["canal"].str.upper().str.contains("ROJO")]
-    st.dataframe(df_tabla.iloc[::-1], use_container_width=True, hide_index=True, height=380)
 
+    def colorear_canal(row):
+        c = str(row["canal"]).upper()
+        if "ROJO" in c:
+            return ["background-color: #6E0006; color: #FFFFFF; font-weight: bold"] * len(row)
+        elif "VERDE" in c:
+            return ["background-color: #004D21; color: #FFFFFF"] * len(row)
+        return ["background-color: #1A1A1A; color: #FFFFFF"] * len(row)
+
+    st.dataframe(df_tabla.iloc[::-1].style.apply(colorear_canal, axis=1), use_container_width=True, hide_index=True, height=380)
