@@ -479,7 +479,7 @@ with col_resumen:
     </div>
     """, unsafe_allow_html=True)
 
-with col_escaner:with col_escaner:
+with col_escaner:
     with st.form("form_escaneo", clear_on_submit=True):
         st.markdown('<div style="font-size:12px; font-weight:800; color:#A3A3A3; margin-bottom:4px;">ESCANEAR CAJA MADRE (cartonSn) O GUÍA (pkgNumber):</div>', unsafe_allow_html=True)
         c_cod, c_pes = st.columns([2.2, 1])
