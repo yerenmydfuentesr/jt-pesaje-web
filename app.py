@@ -632,7 +632,7 @@ with tab_operacion:
             </div>
             """, unsafe_allow_html=True)
 
-                if submitted and codigo_in.strip():
+        if submitted and codigo_in.strip():
             cod = codigo_in.strip().upper()
             peso_cap = round(random.uniform(1.5, 25.0), 2) if (modo_sim and peso_manual == 0.0) else round(float(peso_manual), 3)
             ahora = datetime.now(ZONA_PERU)
