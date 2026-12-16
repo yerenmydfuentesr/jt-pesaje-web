@@ -116,6 +116,7 @@ def detectar_canal_fila(encabezados, fila):
             return v
     return ""
 
+
 if "id_sesion" not in st.session_state:
     st.session_state.id_sesion = str(uuid.uuid4())[:8]
 if "registros_locales" not in st.session_state:
@@ -265,6 +266,7 @@ def cargar_datos_maestros(sheet_id, nombre_hoja, estacion_actual):
             if r["caja"] != "-":
                 st.session_state.cajas_set.add(r["caja"])
     return True, f"Sincronizado: {len(filas)-1} guías | {len(idx_cajas)} cajas"
+
 
 def verificar_tolerancia_peso(datos_fila, peso_cap, tol_pct):
     peso_decl_str = ""
@@ -433,6 +435,7 @@ def generar_excel_bytes(registros, cajas_set, titulo_reporte):
     buffer.seek(0)
     return buffer
 
+
 with st.sidebar:
     st.markdown("## ⚙ CONFIGURACIÓN")
     estacion_sel = st.selectbox("1. Estación de esta PC:", ESTACIONES_DISPONIBLES, index=0)
@@ -518,6 +521,7 @@ if not st.session_state.indice_guias and not st.session_state.indice_cajas:
     ok_init, msg_init = cargar_datos_maestros(extraer_id_sheet(sheet_maestro_in), hoja_maestro_in.strip(), estacion_sel)
 else:
     ok_init, msg_init = True, ""
+
 
 st.markdown(f"""
 <div class="jt-header">
@@ -632,6 +636,7 @@ with tab_operacion:
             </div>
             """, unsafe_allow_html=True)
 
+
         if submitted and codigo_in.strip():
             cod = codigo_in.strip().upper()
             peso_cap = round(random.uniform(1.5, 25.0), 2) if (modo_sim and peso_manual == 0.0) else round(float(peso_manual), 3)
@@ -716,6 +721,7 @@ with tab_operacion:
                 <div style="font-size:22px; font-weight:900; color:#FFFFFF; margin-top:8px;">ESPERANDO...</div>
             </div>
             """, unsafe_allow_html=True)
+
 
     st.divider()
 
@@ -851,6 +857,7 @@ with tab_operacion:
 
         st.dataframe(df_tabla.iloc[::-1].style.apply(colorear_canal, axis=1), use_container_width=True, hide_index=True, height=380)
 
+
 with tab_faltantes:
     st.subheader("✈️ Auditoría de Vuelo (mawbSn) y Paquetes Faltantes por Pesar")
     todas_m = st.session_state.todas_filas_maestro
@@ -940,4 +947,5 @@ with tab_supervisor:
                 <div style="font-size:13px; color:#A3A3A3;">Canal Rojo: <b style="color:#E50914;">{rojos_est}</b></div>
             </div>
             """, unsafe_allow_html=True)
+
 
