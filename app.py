@@ -28,7 +28,7 @@ st.markdown("""
 <style>
     .stApp { background-color: #0D0D0D; color: #FFFFFF; }
     section[data-testid="stSidebar"] { background-color: #1A1A1A; border-right: 2px solid #E50914; }
-    .block-container { padding-top: 1.2rem; padding-bottom: 1rem; max-width: 98%; }
+    .block-container { padding-top: 3.8rem !important; padding-bottom: 1rem; max-width: 98%; }
     .jt-header {
         background: linear-gradient(90deg, #E50914 0%, #9E060E 100%);
         padding: 12px 22px; border-radius: 8px; margin-bottom: 14px;
