@@ -479,7 +479,43 @@ with col_resumen:
     </div>
     """, unsafe_allow_html=True)
 
-with col_escaner:
+with col_escaner:with col_escaner:
+    with st.form("form_escaneo", clear_on_submit=True):
+        st.markdown('<div style="font-size:12px; font-weight:800; color:#A3A3A3; margin-bottom:4px;">ESCANEAR CAJA MADRE (cartonSn) O GUÍA (pkgNumber):</div>', unsafe_allow_html=True)
+        c_cod, c_pes = st.columns([2.2, 1])
+        codigo_in = c_cod.text_input("Código", label_visibility="collapsed", placeholder="Pistolea el código y presiona ENTER...")
+        peso_manual = c_pes.number_input("Peso", label_visibility="collapsed", min_value=0.0, max_value=500.0, value=0.0, step=0.01, help="Deja en 0 para peso simulado")
+        submitted = st.form_submit_button("⚡ PROCESAR Y REGISTRAR PAQUETE", type="primary", use_container_width=True)
+
+    # NOTIFICACIÓN DE ÚLTIMA GUÍA / CAJA ESCANEADA
+    if st.session_state.ultimo_resultado:
+        tipo_u, tit_u, sub_u, peso_u, _ = st.session_state.ultimo_resultado
+        color_borde = "#E50914" if tipo_u == "ROJO" else "#00C853"
+        hora_u = regs[-1]["hora"] if regs else ""
+        st.markdown(f"""
+        <div style="background-color:#1A1A1A; border-left:4px solid {color_borde}; border-radius:6px; padding:8px 12px; margin-top:4px; font-size:12px;">
+            <span style="color:#A3A3A3; font-weight:700;">✔ ÚLTIMO ESCANEO ({hora_u}):</span>
+            <b style="color:#FFFFFF; margin-left:6px;">{tit_u}</b>
+            <span style="color:#FFD600; margin-left:8px;">| {sub_u}</span>
+        </div>
+        """, unsafe_allow_html=True)
+    elif regs:
+        ult_r = regs[-1]
+        color_borde = "#E50914" if "ROJO" in str(ult_r["canal"]).upper() else "#00C853"
+        st.markdown(f"""
+        <div style="background-color:#1A1A1A; border-left:4px solid {color_borde}; border-radius:6px; padding:8px 12px; margin-top:4px; font-size:12px;">
+            <span style="color:#A3A3A3; font-weight:700;">✔ ÚLTIMA GUÍA REGISTRADA ({ult_r['hora']}):</span>
+            <b style="color:#FFFFFF; margin-left:6px;">{ult_r['guia']}</b>
+            <span style="color:#FFD600; margin-left:8px;">| Caja: {ult_r['caja']} ({float(ult_r['peso']):.3f} kg)</span>
+        </div>
+        """, unsafe_allow_html=True)
+    else:
+        st.markdown("""
+        <div style="background-color:#1A1A1A; border-left:4px solid #444; border-radius:6px; padding:8px 12px; margin-top:4px; font-size:12px; color:#A3A3A3;">
+            Esperando primer escaneo del turno...
+        </div>
+        """, unsafe_allow_html=True)
+
     with st.form("form_escaneo", clear_on_submit=True):
         st.markdown('<div style="font-size:12px; font-weight:800; color:#A3A3A3; margin-bottom:4px;">ESCANEAR CAJA MADRE (cartonSn) O GUÍA (pkgNumber):</div>', unsafe_allow_html=True)
         c_cod, c_pes = st.columns([2.2, 1])
