@@ -389,7 +389,7 @@ with st.sidebar:
     st.markdown("**2. Google Sheets**")
     sheet_maestro_in = st.text_input("Link/ID Sheet Maestro:", value="15e-h9tVYYb58n8rj0uVgbGBs2Xdt6RgoX_M70KBa7Sw", key="cfg_sheet_id")
     hoja_maestro_in = st.text_input("Nombre Pestaña Maestro:", value="Hoja 1")
-    sheet_hist_in = st.text_input("Link/ID Sheet Historial Diario (Nuevo):", value="1QRuiH_ozr5sgXYRJ3rBkpqWoOjEYOEujKK4kicJg0FE")
+    sheet_hist_in = st.text_input("Link/ID Sheet Historial Diario:", value="1QRuiH_ozr5sgXYRJ3rBkpqWoOjEYOEujKK4kicJg0FE")
 
     st.divider()
     st.markdown("**3. Balanza y Tolerancia**")
@@ -480,13 +480,40 @@ with col_resumen:
     """, unsafe_allow_html=True)
 
 with col_escaner:
-   
     with st.form("form_escaneo", clear_on_submit=True):
         st.markdown('<div style="font-size:12px; font-weight:800; color:#A3A3A3; margin-bottom:4px;">ESCANEAR CAJA MADRE (cartonSn) O GUÍA (pkgNumber):</div>', unsafe_allow_html=True)
         c_cod, c_pes = st.columns([2.2, 1])
         codigo_in = c_cod.text_input("Código", label_visibility="collapsed", placeholder="Pistolea el código y presiona ENTER...")
         peso_manual = c_pes.number_input("Peso", label_visibility="collapsed", min_value=0.0, max_value=500.0, value=0.0, step=0.01, help="Deja en 0 para peso simulado")
         submitted = st.form_submit_button("⚡ PROCESAR Y REGISTRAR PAQUETE", type="primary", use_container_width=True)
+
+    if st.session_state.ultimo_resultado:
+        tipo_u, tit_u, sub_u, peso_u, _ = st.session_state.ultimo_resultado
+        color_borde = "#E50914" if tipo_u == "ROJO" else "#00C853"
+        hora_u = regs[-1]["hora"] if regs else ""
+        st.markdown(f"""
+        <div style="background-color:#1A1A1A; border-left:4px solid {color_borde}; border-radius:6px; padding:8px 12px; margin-top:4px; font-size:12px;">
+            <span style="color:#A3A3A3; font-weight:700;">✔ ÚLTIMO ESCANEO ({hora_u}):</span>
+            <b style="color:#FFFFFF; margin-left:6px;">{tit_u}</b>
+            <span style="color:#FFD600; margin-left:8px;">| {sub_u}</span>
+        </div>
+        """, unsafe_allow_html=True)
+    elif regs:
+        ult_r = regs[-1]
+        color_borde = "#E50914" if "ROJO" in str(ult_r["canal"]).upper() else "#00C853"
+        st.markdown(f"""
+        <div style="background-color:#1A1A1A; border-left:4px solid {color_borde}; border-radius:6px; padding:8px 12px; margin-top:4px; font-size:12px;">
+            <span style="color:#A3A3A3; font-weight:700;">✔ ÚLTIMA GUÍA REGISTRADA ({ult_r['hora']}):</span>
+            <b style="color:#FFFFFF; margin-left:6px;">{ult_r['guia']}</b>
+            <span style="color:#FFD600; margin-left:8px;">| Caja: {ult_r['caja']} ({float(ult_r['peso']):.3f} kg)</span>
+        </div>
+        """, unsafe_allow_html=True)
+    else:
+        st.markdown("""
+        <div style="background-color:#1A1A1A; border-left:4px solid #444; border-radius:6px; padding:8px 12px; margin-top:4px; font-size:12px; color:#A3A3A3;">
+            Esperando primer escaneo del turno...
+        </div>
+        """, unsafe_allow_html=True)
 
     if submitted and codigo_in.strip():
         cod = codigo_in.strip().upper()
@@ -623,7 +650,6 @@ with b3:
         """
         components.html(html_sticker, height=45)
 
-# GESTOR DE IMPRESIÓN MÚLTIPLE DE CANAL ROJO (UNO O VARIOS EN LA MISMA HOJA)
 lista_rojos_turno = [r for r in regs if "ROJO" in str(r["canal"]).upper()]
 if lista_rojos_turno:
     with st.expander(f"🖨 LISTA DE CANAL ROJO ({len(lista_rojos_turno)}) — ELEGIR UNO O VARIOS PARA IMPRIMIR EN LA MISMA HOJA", expanded=False):
@@ -643,7 +669,7 @@ if lista_rojos_turno:
         seleccionadas = st.multiselect(
             "Elige las guías en Canal Rojo que deseas imprimir:",
             options=etiquetas_claves,
-            default=etiquetas_claves if seleccionar_todos else []
+            default=etiquetas_claves if seleccionar_todos else list()
         )
 
         if seleccionadas:
@@ -654,7 +680,7 @@ if lista_rojos_turno:
             bloques_html = ""
             for clave_sel in seleccionadas:
                 reg_sel = opciones_map[clave_sel]
-                df_s = reg_sel.get("datos_fila") or {}
+                df_s = reg_sel.get("datos_fila") or dict()
                 bloques_html += f"""
                 <div class="sticker-item" style="width:{w_mm}mm; min-height:{h_mm}mm; padding:3mm; font-family:monospace; font-size:{px_font}; box-sizing:border-box; {salto_css}">
                     <b>*** CANAL ROJO ({reg_sel.get('estacion', estacion_sel)}) ***</b><br>
@@ -696,3 +722,4 @@ if regs:
     if solo_rojo:
         df_tabla = df_tabla[df_tabla["canal"].str.upper().str.contains("ROJO")]
     st.dataframe(df_tabla.iloc[::-1], use_container_width=True, hide_index=True, height=380)
+
