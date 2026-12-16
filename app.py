@@ -1,0 +1,534 @@
+import streamlit as st
+import gspread
+import pandas as pd
+from datetime import datetime, timezone, timedelta
+import random
+import re
+import uuid
+import io
+import base64
+import json
+import streamlit.components.v1 as components
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.utils import get_column_letter
+
+ZONA_PERU = timezone(timedelta(hours=-5))
+HOJA_SESIONES = "_SESIONES_ACTIVAS"
+ESTACIONES_DISPONIBLES = ["SCAM 1", "SCAM 2", "SCAM 3", "SCAM 4"]
+
+st.set_page_config(
+    page_title="J&T Express Perú - Control de Pesaje Web",
+    page_icon="📦",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+st.markdown("""
+<style>
+    .stApp { background-color: #0D0D0D; color: #FFFFFF; }
+    section[data-testid="stSidebar"] { background-color: #1A1A1A; border-right: 2px solid #E50914; }
+    .jt-header {
+        background: linear-gradient(90deg, #E50914 0%, #9E060E 100%);
+        padding: 14px 22px; border-radius: 8px; margin-bottom: 14px;
+        display: flex; justify-content: space-between; align-items: center;
+    }
+    .jt-badge {
+        background-color: #FFD600; color: #0D0D0D; font-weight: 900;
+        padding: 5px 14px; border-radius: 6px; font-size: 18px;
+    }
+    .card-metric {
+        background-color: #1A1A1A; border: 1px solid #333; border-left: 5px solid #E50914;
+        padding: 12px 16px; border-radius: 8px; text-align: center;
+    }
+    .canal-rojo-box {
+        background-color: #B20710; border: 4px solid #FFD600; color: #FFFFFF;
+        padding: 20px; border-radius: 10px; text-align: center;
+        animation: pulse 1s infinite;
+    }
+    .canal-verde-box {
+        background-color: #004D21; border: 3px solid #00C853; color: #FFFFFF;
+        padding: 20px; border-radius: 10px; text-align: center;
+    }
+    @keyframes pulse {
+        0% { box-shadow: 0 0 0 0 rgba(255, 214, 0, 0.7); }
+        70% { box-shadow: 0 0 0 14px rgba(255, 214, 0, 0); }
+        100% { box-shadow: 0 0 0 0 rgba(255, 214, 0, 0); }
+    }
+</style>
+""", unsafe_allow_html=True)
+
+@st.cache_resource
+def conectar_gspread():
+    if "gcp_json_base64" in st.secrets:
+        raw = base64.b64decode(st.secrets["gcp_json_base64"]).decode("utf-8")
+        creds_dict = json.loads(raw)
+    else:
+        creds_dict = dict(st.secrets["gcp_service_account"])
+        creds_dict["private_key"] = creds_dict["private_key"].replace("\\n", "\n")
+    return gspread.service_account_from_dict(creds_dict)
+
+def extraer_id_sheet(texto):
+    texto = texto.strip()
+    m = re.search(r"/d/([a-zA-Z0-9-_]+)", texto)
+    return m.group(1) if m else texto
+
+def col_a_letra(idx_1):
+    letra = ""
+    while idx_1 > 0:
+        idx_1, resto = divmod(idx_1 - 1, 26)
+        letra = chr(65 + resto) + letra
+    return letra
+
+def detectar_canal_fila(encabezados, fila):
+    for i, enc in enumerate(encabezados):
+        if "CANAL" in enc.strip().upper() and i < len(fila):
+            v = fila[i].strip().upper()
+            if v:
+                return v
+    for val in fila:
+        v = val.strip().upper()
+        if v in ("ROJO", "CANAL ROJO", "VERDE", "CANAL VERDE"):
+            return v
+    return ""
+
+if "id_sesion" not in st.session_state:
+    st.session_state.id_sesion = str(uuid.uuid4())[:8]
+if "registros_locales" not in st.session_state:
+    st.session_state.registros_locales = []
+if "cajas_set" not in st.session_state:
+    st.session_state.cajas_set = set()
+if "indice_guias" not in st.session_state:
+    st.session_state.indice_guias = {}
+if "indice_cajas" not in st.session_state:
+    st.session_state.indice_cajas = {}
+if "encabezados" not in st.session_state:
+    st.session_state.encabezados = []
+if "ultimo_resultado" not in st.session_state:
+    st.session_state.ultimo_resultado = None
+if "ultimo_rojo_etiqueta" not in st.session_state:
+    st.session_state.ultimo_rojo_etiqueta = None
+
+def verificar_y_tomar_estacion(doc, estacion_obj, id_inst):
+    try:
+        ws_ses = doc.worksheet(HOJA_SESIONES)
+    except gspread.WorksheetNotFound:
+        ws_ses = doc.add_worksheet(title=HOJA_SESIONES, rows=20, cols=5)
+        init_rows = [["ESTACION", "ID_INSTANCIA", "HOST_PC", "ULTIMO_LATIDO"]]
+        for e in ESTACIONES_DISPONIBLES:
+            init_rows.append([e, "", "", ""])
+        ws_ses.update("A1", init_rows)
+
+    filas = ws_ses.get_all_values()
+    ahora = datetime.now(ZONA_PERU)
+    fila_idx = None
+
+    for idx, f in enumerate(filas[1:], start=2):
+        if len(f) > 0 and f[0].strip().upper() == estacion_obj.upper():
+            fila_idx = idx
+            inst_act = f[1].strip() if len(f) > 1 else ""
+            lat_str = f[3].strip() if len(f) > 3 else ""
+            if inst_act and inst_act != id_inst and lat_str:
+                try:
+                    dt_lat = datetime.strptime(lat_str, "%Y-%m-%d %H:%M:%S").replace(tzinfo=ZONA_PERU)
+                    diff = (ahora - dt_lat).total_seconds()
+                    if diff < 60:
+                        return False, f"La estación '{estacion_obj}' ya está EN USO en otra PC (hace {int(diff)}s)."
+                except Exception:
+                    pass
+            break
+
+    if fila_idx is None:
+        fila_idx = len(filas) + 1
+
+    ws_ses.update(
+        f"A{fila_idx}:D{fila_idx}",
+        [[estacion_obj, id_inst, "Navegador Web", ahora.strftime("%Y-%m-%d %H:%M:%S")]]
+    )
+    return True, ""
+
+def liberar_estacion(doc, estacion_obj, id_inst):
+    try:
+        ws_ses = doc.worksheet(HOJA_SESIONES)
+        filas = ws_ses.get_all_values()
+        for idx, f in enumerate(filas[1:], start=2):
+            if len(f) > 0 and f[0].strip().upper() == estacion_obj.upper():
+                if len(f) > 1 and f[1].strip() == id_inst:
+                    ws_ses.update(f"B{idx}:D{idx}", [["", "", ""]])
+                break
+    except Exception:
+        pass
+
+def cargar_datos_maestros(sheet_id, nombre_hoja, estacion_actual):
+    cliente = conectar_gspread()
+    doc = cliente.open_by_key(sheet_id)
+    libre, msg = verificar_y_tomar_estacion(doc, estacion_actual, st.session_state.id_sesion)
+    if not libre:
+        return False, msg
+
+    ws = doc.worksheet(nombre_hoja)
+    filas = ws.get_all_values()
+    if not filas:
+        return False, "La hoja seleccionada está vacía."
+
+    encabezados = [c.strip() for c in filas[0]]
+    enc_up = [c.upper() for c in encabezados]
+    requeridas = ["CANAL", "PESO_RECIBIDO", "FECHA", "HORA", "OBSERVACION", "ESTACION"]
+    act = False
+    for col in requeridas:
+        if col not in enc_up:
+            encabezados.append(col)
+            enc_up.append(col)
+            act = True
+    if act:
+        ws.update("A1", [encabezados])
+
+    idx_guias, idx_cajas = {}, {}
+    hoy_str = datetime.now(ZONA_PERU).strftime("%Y-%m-%d")
+    recuperados = []
+
+    for num_f, fila in enumerate(filas[1:], start=2):
+        f_pad = fila + [""] * (len(encabezados) - len(fila))
+        datos = {k.strip().upper(): v.strip() for k, v in zip(encabezados, f_pad)}
+        canal = detectar_canal_fila(encabezados, f_pad)
+        reg_mem = {"fila_num": num_f, "datos": datos, "canal": canal}
+
+        for cl in ("PKGNUMBER", "REFSN", "TWBSN"):
+            val = datos.get(cl, "").upper()
+            if val:
+                idx_guias[val] = reg_mem
+        caja = datos.get("CARTONSN", "").upper()
+        if caja:
+            idx_cajas.setdefault(caja, []).append(reg_mem)
+
+        if datos.get("OBSERVACION", "").upper() == "DISPONIBLE" and datos.get("FECHA", "") == hoy_str and datos.get("ESTACION", "").upper() == estacion_actual.upper():
+            try:
+                p_val = float(datos.get("PESO_RECIBIDO", "0") or 0)
+            except ValueError:
+                p_val = 0.0
+            recuperados.append({
+                "num": len(recuperados) + 1,
+                "estacion": estacion_actual,
+                "fecha": datos.get("FECHA", hoy_str),
+                "hora": datos.get("HORA", ""),
+                "caja": caja or "-",
+                "guia": datos.get("PKGNUMBER", "-"),
+                "consignatario": f"{datos.get('CONSIGNEENAME', '-')} - {datos.get('CONSIGNEECITY', '-')}",
+                "peso": p_val,
+                "canal": canal or "SIN CANAL",
+                "observacion": "DISPONIBLE",
+                "datos_fila": datos.copy()
+            })
+
+    st.session_state.encabezados = encabezados
+    st.session_state.indice_guias = idx_guias
+    st.session_state.indice_cajas = idx_cajas
+    if not st.session_state.registros_locales and recuperados:
+        st.session_state.registros_locales = recuperados
+        for r in recuperados:
+            if r["caja"] != "-":
+                st.session_state.cajas_set.add(r["caja"])
+    return True, f"Sincronizado: {len(filas)-1} guías | {len(idx_cajas)} cajas"
+
+def guardar_en_google_sheets(sheet_id, nombre_hoja, hist_sheet_id, lote_items, estacion_actual):
+    cliente = conectar_gspread()
+    doc = cliente.open_by_key(sheet_id)
+    ws = doc.worksheet(nombre_hoja)
+
+    enc_up = [c.upper() for c in st.session_state.encabezados]
+    l_peso = col_a_letra(enc_up.index("PESO_RECIBIDO") + 1)
+    l_fecha = col_a_letra(enc_up.index("FECHA") + 1)
+    l_hora = col_a_letra(enc_up.index("HORA") + 1)
+    l_obs = col_a_letra(enc_up.index("OBSERVACION") + 1)
+    l_est = col_a_letra(enc_up.index("ESTACION") + 1)
+
+    reqs = []
+    for it in lote_items:
+        f = it["fila_num"]
+        reqs.extend([
+            {"range": f"{l_peso}{f}", "values": [[it["peso"]]]},
+            {"range": f"{l_fecha}{f}", "values": [[it["fecha"]]]},
+            {"range": f"{l_hora}{f}", "values": [[it["hora"]]]},
+            {"range": f"{l_obs}{f}", "values": [[it["obs"]]]},
+            {"range": f"{l_est}{f}", "values": [[estacion_actual]]},
+        ])
+    ws.batch_update(reqs)
+    verificar_y_tomar_estacion(doc, estacion_actual, st.session_state.id_sesion)
+
+    if hist_sheet_id.strip():
+        try:
+            doc_hist = cliente.open_by_key(hist_sheet_id.strip())
+            fecha_hoy = lote_items[0]["fecha"]
+            enc_hist = [
+                "ESTACION", "FECHA", "HORA", "mawbSn", "mawbLast",
+                "pkgNumber", "twbSn", "cartonSn", "CONSIGNATARIO",
+                "PESO_RECIBIDO", "CANAL", "OBSERVACION"
+            ]
+            try:
+                ws_dia = doc_hist.worksheet(fecha_hoy)
+            except gspread.WorksheetNotFound:
+                ws_dia = doc_hist.add_worksheet(title=fecha_hoy, rows=1000, cols=14)
+                ws_dia.update("A1", [enc_hist])
+
+            filas_nuevas = []
+            for it in lote_items:
+                df = it.get("datos_fila", {})
+                filas_nuevas.append([
+                    estacion_actual, it["fecha"], it["hora"],
+                    df.get("MAWBSN", "-"), df.get("MAWBLAST", "-"),
+                    df.get("PKGNUMBER", it["guia"]), df.get("TWBSN", "-"),
+                    df.get("CARTONSN", it["caja"]), df.get("CONSIGNEENAME", "-"),
+                    it["peso"], it["canal"], it["obs"]
+                ])
+            ws_dia.append_rows(filas_nuevas, value_input_option="USER_ENTERED")
+        except Exception as e_hist:
+            st.warning(f"Guardado en Maestro OK, pero revisa permisos del Sheet Historial: {e_hist}")
+
+def generar_excel_bytes(registros, cajas_set, estacion_actual):
+    ahora_peru = datetime.now(ZONA_PERU)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Control de Pesaje"
+
+    fill_rojo = PatternFill(start_color="D9232E", end_color="D9232E", fill_type="solid")
+    fill_sub = PatternFill(start_color="A6171F", end_color="A6171F", fill_type="solid")
+    fill_c_rojo = PatternFill(start_color="FADBD8", end_color="FADBD8", fill_type="solid")
+    fill_c_verde = PatternFill(start_color="D4EFDF", end_color="D4EFDF", fill_type="solid")
+    fill_tot = PatternFill(start_color="EAECEE", end_color="EAECEE", fill_type="solid")
+
+    font_tit = Font(name="Calibri", size=14, bold=True, color="FFFFFF")
+    font_sub = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    font_hdr = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    font_dat = Font(name="Calibri", size=10, color="000000")
+    font_bld = Font(name="Calibri", size=10, bold=True, color="000000")
+    borde = Border(left=Side(style="thin", color="D0D0D0"), right=Side(style="thin", color="D0D0D0"),
+                   top=Side(style="thin", color="D0D0D0"), bottom=Side(style="thin", color="D0D0D0"))
+
+    encabs = ["N°", "Estación", "Fecha", "Hora", "Caja (cartonSn)", "Guía (pkgNumber)",
+              "Consignatario / Destino", "Peso (kg)", "Canal", "Observación"]
+    ult_col = get_column_letter(len(encabs))
+
+    ws.merge_cells(f"A1:{ult_col}1")
+    ws["A1"] = "J&T EXPRESS PERÚ S.A.C."
+    ws["A1"].font, ws["A1"].fill = font_tit, fill_rojo
+    ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
+
+    ws.merge_cells(f"A2:{ult_col}2")
+    ws["A2"] = f"CONTROL DE PESAJE Y ADUANAS - {estacion_actual} | Emitido: {ahora_peru.strftime('%d/%m/%Y %H:%M')}"
+    ws["A2"].font, ws["A2"].fill = font_sub, fill_sub
+    ws["A2"].alignment = Alignment(horizontal="center", vertical="center")
+
+    for c_i, t_c in enumerate(encabs, start=1):
+        cel = ws.cell(row=4, column=c_i, value=t_c)
+        cel.font, cel.fill, cel.border = font_hdr, fill_rojo, borde
+        cel.alignment = Alignment(horizontal="center", vertical="center")
+
+    for idx, r in enumerate(registros, start=5):
+        vals = [r["num"], r["estacion"], r["fecha"], r["hora"], r["caja"], r["guia"],
+                r["consignatario"], round(float(r["peso"]), 3), r["canal"], r["observacion"]]
+        c_str = str(r["canal"]).upper()
+        f_row = fill_c_rojo if "ROJO" in c_str else (fill_c_verde if "VERDE" in c_str else None)
+        for c_i, val in enumerate(vals, start=1):
+            cel = ws.cell(row=idx, column=c_i, value=val)
+            cel.font = font_bld if c_i == 9 else font_dat
+            cel.border = borde
+            if f_row:
+                cel.fill = f_row
+            if c_i == 8:
+                cel.number_format = "0.000"
+
+    f_tot = len(registros) + 5
+    peso_tot = round(sum(float(r["peso"]) for r in registros), 3)
+    ws.merge_cells(f"A{f_tot}:G{f_tot}")
+    ws[f"A{f_tot}"] = f"TOTAL GUÍAS ({estacion_actual}): {len(registros)} | CAJAS: {len(cajas_set)}"
+    ws[f"A{f_tot}"].font = font_bld
+    c_t = ws.cell(row=f_tot, column=8, value=peso_tot)
+    c_t.font, c_t.number_format = font_bld, "0.000"
+    for c in range(1, len(encabs) + 1):
+        ws.cell(row=f_tot, column=c).fill = fill_tot
+        ws.cell(row=f_tot, column=c).border = borde
+
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    buffer.seek(0)
+    return buffer
+
+with st.sidebar:
+    st.markdown("## ⚙ CONFIGURACIÓN")
+    estacion_sel = st.selectbox("1. Estación de esta PC:", ESTACIONES_DISPONIBLES, index=0)
+
+    if st.button("🔓 Liberar Estación al Cerrar", use_container_width=True):
+        try:
+            doc_lib = conectar_gspread().open_by_key(extraer_id_sheet(st.session_state.get("cfg_sheet_id", "15e-h9tVYYb58n8rj0uVgbGBs2Xdt6RgoX_M70KBa7Sw")))
+            liberar_estacion(doc_lib, estacion_sel, st.session_state.id_sesion)
+            st.success(f"Estación {estacion_sel} liberada.")
+        except Exception as e:
+            st.error(f"Error: {e}")
+
+    st.divider()
+    st.markdown("**2. Google Sheets**")
+    sheet_maestro_in = st.text_input("Link/ID Sheet Maestro:", value="15e-h9tVYYb58n8rj0uVgbGBs2Xdt6RgoX_M70KBa7Sw", key="cfg_sheet_id")
+    hoja_maestro_in = st.text_input("Nombre Pestaña Maestro:", value="Hoja 1")
+    sheet_hist_in = st.text_input("Link/ID Sheet Historial Diario (Nuevo):", value="", placeholder="Pega aquí el link del Sheet nuevo")
+
+    st.divider()
+    st.markdown("**3. Balanza y Tolerancia**")
+    modo_sim = st.checkbox("Modo Simulación de Peso", value=True)
+    tolerancia_pct = st.number_input("Alerta diferencia peso (%):", min_value=1.0, max_value=100.0, value=15.0, step=1.0)
+
+    st.divider()
+    st.markdown("**4. Etiqueta Canal Rojo**")
+    medida_etq = st.selectbox("Medida Etiqueta:", ["100x50 mm", "100x75 mm", "80x50 mm", "60x40 mm", "50x25 mm"], index=0)
+    fuente_etq = st.selectbox("Tamaño Letra:", ["Pequeña", "Mediana", "Grande"], index=1)
+    auto_print_rojo = st.checkbox("Abrir ventana de impresión auto en Rojo", value=True)
+
+    st.divider()
+    if st.button("↻ SINCRONIZAR / CONECTAR", type="primary", use_container_width=True):
+        ok_sync, msg_sync = cargar_datos_maestros(extraer_id_sheet(sheet_maestro_in), hoja_maestro_in.strip(), estacion_sel)
+        if ok_sync:
+            st.success(msg_sync)
+        else:
+            st.error(msg_sync)
+
+if not st.session_state.indice_guias and not st.session_state.indice_cajas:
+    ok_init, msg_init = cargar_datos_maestros(extraer_id_sheet(sheet_maestro_in), hoja_maestro_in.strip(), estacion_sel)
+else:
+    ok_init, msg_init = True, ""
+
+st.markdown(f"""
+<div class="jt-header">
+    <div>
+        <span class="jt-badge">🖥 {estacion_sel}</span>
+        <span style="font-size:20px; font-weight:800; margin-left:14px;">J&T EXPRESS PERÚ - CONTROL DE PESAJE Y ADUANAS</span>
+    </div>
+    <div style="font-size:13px; font-weight:700;">{msg_init}</div>
+</div>
+""", unsafe_allow_html=True)
+
+if not ok_init:
+    st.error(f"🔒 BLOQUEO DE ESTACIÓN: {msg_init} — Cambia a una estación libre en la barra lateral izquierda.")
+    st.stop()
+
+def registrar_o_actualizar_web(reg_dict):
+    g_nueva = str(reg_dict["guia"]).strip().upper()
+    if g_nueva and g_nueva != "-":
+        for idx, ex in enumerate(st.session_state.registros_locales):
+            if str(ex["guia"]).strip().upper() == g_nueva:
+                reg_dict["num"] = ex["num"]
+                st.session_state.registros_locales[idx] = reg_dict
+                return
+    reg_dict["num"] = len(st.session_state.registros_locales) + 1
+    st.session_state.registros_locales.append(reg_dict)
+
+regs = st.session_state.registros_locales
+tot_guias = len(regs)
+tot_cajas = len(st.session_state.cajas_set)
+tot_rojos = sum(1 for r in regs if "ROJO" in str(r["canal"]).upper())
+tot_verdes = sum(1 for r in regs if "VERDE" in str(r["canal"]).upper())
+tot_peso = sum(float(r["peso"]) for r in regs)
+
+c1, c2, c3, c4, c5 = st.columns(5)
+c1.markdown(f'<div class="card-metric"><small>GUÍAS ({estacion_sel})</small><h2>{tot_guias}</h2></div>', unsafe_allow_html=True)
+c2.markdown(f'<div class="card-metric"><small>CAJAS MADRE</small><h2 style="color:#FFD600">{tot_cajas}</h2></div>', unsafe_allow_html=True)
+c3.markdown(f'<div class="card-metric"><small>CANAL ROJO</small><h2 style="color:#E50914">{tot_rojos}</h2></div>', unsafe_allow_html=True)
+c4.markdown(f'<div class="card-metric"><small>CANAL VERDE</small><h2 style="color:#00C853">{tot_verdes}</h2></div>', unsafe_allow_html=True)
+c5.markdown(f'<div class="card-metric"><small>PESO TOTAL</small><h2>{tot_peso:.2f} kg</h2></div>', unsafe_allow_html=True)
+
+st.write("")
+col_scan, col_res = st.columns([2, 1])
+
+with col_scan:
+    with st.form("form_escaneo", clear_on_submit=True):
+        f_in, f_peso = st.columns([2, 1])
+        codigo_in = f_in.text_input("ESCANEAR CAJA MADRE (cartonSn) O GUÍA (pkgNumber):", placeholder="Pistolea el código y presiona ENTER...")
+        peso_manual = f_peso.number_input("Peso Balanza (kg) [0 = Simular]:", min_value=0.0, max_value=500.0, value=0.0, step=0.01)
+        submitted = st.form_submit_button("⚡ PROCESAR Y REGISTRAR", type="primary", use_container_width=True)
+
+    if submitted and codigo_in.strip():
+        cod = codigo_in.strip().upper()
+        peso_cap = round(random.uniform(1.5, 25.0), 2) if (modo_sim and peso_manual == 0.0) else round(float(peso_manual), 3)
+        ahora = datetime.now(ZONA_PERU)
+        f_str, h_str = ahora.strftime("%Y-%m-%d"), ahora.strftime("%H:%M:%S")
+
+        if cod in st.session_state.indice_cajas:
+            hijas = st.session_state.indice_cajas[cod]
+            p_unit = round(peso_cap / len(hijas), 3)
+            lote, rojas = [], []
+            for h in hijas:
+                d, can = h["datos"], h["canal"]
+                g_h = d.get("PKGNUMBER", "-")
+                cons = d.get("CONSIGNEENAME", "-")
+                d.update({"PESO_RECIBIDO": str(p_unit), "FECHA": f_str, "HORA": h_str, "OBSERVACION": "DISPONIBLE", "ESTACION": estacion_sel})
+                lote.append({"fila_num": h["fila_num"], "peso": p_unit, "fecha": f_str, "hora": h_str, "obs": "DISPONIBLE", "guia": g_h, "caja": cod, "canal": can or "SIN CANAL", "datos_fila": d.copy()})
+                if "ROJO" in can.upper():
+                    rojas.append(g_h)
+                    st.session_state.ultimo_rojo_etiqueta = (d.copy(), f"{p_unit:.3f} kg", f_str, h_str)
+                registrar_o_actualizar_web({"num": 0, "estacion": estacion_sel, "fecha": f_str, "hora": h_str, "caja": cod, "guia": g_h, "consignatario": cons, "peso": p_unit, "canal": can or "SIN CANAL", "observacion": "DISPONIBLE", "datos_fila": d.copy()})
+
+            st.session_state.cajas_set.add(cod)
+            guardar_en_google_sheets(extraer_id_sheet(sheet_maestro_in), hoja_maestro_in.strip(), extraer_id_sheet(sheet_hist_in), lote, estacion_sel)
+            st.session_state.ultimo_resultado = ("ROJO" if rojas else "VERDE", f"CAJA {cod} ({len(hijas)} guías)", f"Peso Total: {peso_cap:.2f} kg ({p_unit:.3f} kg c/u)", rojas)
+            st.rerun()
+
+        elif cod in st.session_state.indice_guias:
+            reg_m = st.session_state.indice_guias[cod]
+            d, can = reg_m["datos"], reg_m["canal"]
+            g_real = d.get("PKGNUMBER", cod)
+            caja_asoc = d.get("CARTONSN", "-")
+            cons = d.get("CONSIGNEENAME", "-")
+            d.update({"PESO_RECIBIDO": str(peso_cap), "FECHA": f_str, "HORA": h_str, "OBSERVACION": "DISPONIBLE", "ESTACION": estacion_sel})
+            lote = [{"fila_num": reg_m["fila_num"], "peso": peso_cap, "fecha": f_str, "hora": h_str, "obs": "DISPONIBLE", "guia": g_real, "caja": caja_asoc, "canal": can or "SIN CANAL", "datos_fila": d.copy()}]
+            registrar_o_actualizar_web({"num": 0, "estacion": estacion_sel, "fecha": f_str, "hora": h_str, "caja": caja_asoc, "guia": g_real, "consignatario": cons, "peso": peso_cap, "canal": can or "SIN CANAL", "observacion": "DISPONIBLE", "datos_fila": d.copy()})
+            if "ROJO" in can.upper():
+                st.session_state.ultimo_rojo_etiqueta = (d.copy(), f"{peso_cap:.3f} kg", f_str, h_str)
+            guardar_en_google_sheets(extraer_id_sheet(sheet_maestro_in), hoja_maestro_in.strip(), extraer_id_sheet(sheet_hist_in), lote, estacion_sel)
+            st.session_state.ultimo_resultado = ("ROJO" if "ROJO" in can.upper() else "VERDE", f"GUÍA {g_real}", f"Peso: {peso_cap:.3f} kg | Consignatario: {cons}", [g_real] if "ROJO" in can.upper() else [])
+            st.rerun()
+        else:
+            st.error(f"❌ Código '{cod}' no encontrado en el Google Sheet Maestro.")
+
+with col_res:
+    if st.session_state.ultimo_resultado:
+        tipo_c, tit_c, sub_c, lista_r = st.session_state.ultimo_resultado
+        if tipo_c == "ROJO":
+            st.markdown(f'<div class="canal-rojo-box"><h2>⚠ ¡CANAL ROJO! ⚠</h2><h4>{tit_c}</h4><p>{sub_c}</p><b>SEPARAR PAQUETE INMEDIATAMENTE</b></div>', unsafe_allow_html=True)
+            components.html("""<script>const u = new SpeechSynthesisUtterance("Atención. Canal rojo detectado. Separar paquete."); u.lang = "es-ES"; window.speechSynthesis.speak(u);</script>""", height=0)
+        else:
+            st.markdown(f'<div class="canal-verde-box"><h2>✔ CANAL VERDE</h2><h4>{tit_c}</h4><p>{sub_c}</p><b>PASE LIBRE</b></div>', unsafe_allow_html=True)
+
+if st.session_state.ultimo_rojo_etiqueta:
+    df_e, p_e, f_e, h_e = st.session_state.ultimo_rojo_etiqueta
+    w_mm, h_mm = medida_etq.replace(" mm", "").split("x")
+    px_font = {"Pequeña": "11px", "Mediana": "14px", "Grande": "17px"}[fuente_etq]
+    auto_js = "window.print();" if auto_print_rojo else ""
+    html_sticker = f"""
+    <div id="etiqueta" style="width:{w_mm}mm; height:{h_mm}mm; border:2px solid #000; padding:6px; font-family:monospace; font-size:{px_font}; background:#FFF; color:#000;">
+        <b>*** CANAL ROJO ({estacion_sel}) ***</b><br>
+        mawbSn: {df_e.get('MAWBSN','-')}<br>
+        mawbLast: {df_e.get('MAWBLAST','-')}<br>
+        pkgNumber: {df_e.get('PKGNUMBER','-')}<br>
+        twbSn: {df_e.get('TWBSN','-')}<br>
+        cartonSn: {df_e.get('CARTONSN','-')}<br>
+        PESO_RECIBIDO: {p_e}<br>
+        FECHA: {f_e} | HORA: {h_e}
+    </div>
+    <button onclick="window.print()" style="margin-top:6px; padding:6px 14px; background:#E50914; color:#FFF; border:none; border-radius:4px; font-weight:bold; cursor:pointer;">🖨 IMPRIMIR ETIQUETA CANAL ROJO</button>
+    <script>{auto_js}</script>
+    """
+    components.html(html_sticker, height=240)
+
+st.subheader(f"📋 Registros Escaneados en Turno ({estacion_sel})")
+solo_rojo = st.checkbox("🔍 Filtrar solo Canal Rojo")
+if regs:
+    df_tabla = pd.DataFrame(regs)[["num", "estacion", "fecha", "hora", "caja", "guia", "consignatario", "peso", "canal", "observacion"]]
+    if solo_rojo:
+        df_tabla = df_tabla[df_tabla["canal"].str.upper().str.contains("ROJO")]
+    st.dataframe(df_tabla.iloc[::-1], use_container_width=True, hide_index=True)
+
+    excel_data = generar_excel_bytes(regs, st.session_state.cajas_set, estacion_sel)
+    st.download_button(
+        label="📥 DESCARGAR REPORTE EXCEL CORPORATIVO J&T",
+        data=excel_data,
+        file_name=f"Reporte_Pesaje_JT_{estacion_sel.replace(' ','_')}_{datetime.now(ZONA_PERU).strftime('%Y%m%d_%H%M')}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
