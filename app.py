@@ -28,27 +28,47 @@ st.markdown("""
 <style>
     .stApp { background-color: #0D0D0D; color: #FFFFFF; }
     section[data-testid="stSidebar"] { background-color: #1A1A1A; border-right: 2px solid #E50914; }
+    .block-container { padding-top: 1.2rem; padding-bottom: 1rem; max-width: 98%; }
     .jt-header {
         background: linear-gradient(90deg, #E50914 0%, #9E060E 100%);
-        padding: 14px 22px; border-radius: 8px; margin-bottom: 14px;
+        padding: 12px 22px; border-radius: 8px; margin-bottom: 14px;
         display: flex; justify-content: space-between; align-items: center;
     }
     .jt-badge {
         background-color: #FFD600; color: #0D0D0D; font-weight: 900;
-        padding: 5px 14px; border-radius: 6px; font-size: 18px;
+        padding: 4px 14px; border-radius: 6px; font-size: 17px;
     }
-    .card-metric {
-        background-color: #1A1A1A; border: 1px solid #333; border-left: 5px solid #E50914;
-        padding: 12px 16px; border-radius: 8px; text-align: center;
+    .jt-panel {
+        background-color: #1A1A1A; border: 1px solid #333333; border-radius: 10px;
+        padding: 14px; height: 210px; display: flex; flex-direction: column; justify-content: center;
+    }
+    .jt-resumen-grid {
+        display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px;
+    }
+    .jt-mini-box {
+        background-color: #262626; border-radius: 6px; padding: 8px 10px;
+        display: flex; justify-content: space-between; align-items: center;
+    }
+    .jt-peso-box {
+        background-color: #1A1A1A; border: 2px solid #333333; border-radius: 10px;
+        padding: 14px; height: 210px; text-align: center;
+        display: flex; flex-direction: column; justify-content: center;
     }
     .canal-rojo-box {
         background-color: #B20710; border: 4px solid #FFD600; color: #FFFFFF;
-        padding: 20px; border-radius: 10px; text-align: center;
+        padding: 14px; border-radius: 10px; height: 210px; text-align: center;
+        display: flex; flex-direction: column; justify-content: center;
         animation: pulse 1s infinite;
     }
     .canal-verde-box {
         background-color: #004D21; border: 3px solid #00C853; color: #FFFFFF;
-        padding: 20px; border-radius: 10px; text-align: center;
+        padding: 14px; border-radius: 10px; height: 210px; text-align: center;
+        display: flex; flex-direction: column; justify-content: center;
+    }
+    .canal-espera-box {
+        background-color: #1A1A1A; border: 2px dashed #444444; color: #A3A3A3;
+        padding: 14px; border-radius: 10px; height: 210px; text-align: center;
+        display: flex; flex-direction: column; justify-content: center;
     }
     @keyframes pulse {
         0% { box-shadow: 0 0 0 0 rgba(255, 214, 0, 0.7); }
@@ -95,15 +115,15 @@ def detectar_canal_fila(encabezados, fila):
 if "id_sesion" not in st.session_state:
     st.session_state.id_sesion = str(uuid.uuid4())[:8]
 if "registros_locales" not in st.session_state:
-    st.session_state.registros_locales = []
+    st.session_state.registros_locales = list()
 if "cajas_set" not in st.session_state:
     st.session_state.cajas_set = set()
 if "indice_guias" not in st.session_state:
-    st.session_state.indice_guias = {}
+    st.session_state.indice_guias = dict()
 if "indice_cajas" not in st.session_state:
-    st.session_state.indice_cajas = {}
+    st.session_state.indice_cajas = dict()
 if "encabezados" not in st.session_state:
-    st.session_state.encabezados = []
+    st.session_state.encabezados = list()
 if "ultimo_resultado" not in st.session_state:
     st.session_state.ultimo_resultado = None
 if "ultimo_rojo_etiqueta" not in st.session_state:
@@ -183,9 +203,9 @@ def cargar_datos_maestros(sheet_id, nombre_hoja, estacion_actual):
     if act:
         ws.update("A1", [encabezados])
 
-    idx_guias, idx_cajas = {}, {}
+    idx_guias, idx_cajas = dict(), dict()
     hoy_str = datetime.now(ZONA_PERU).strftime("%Y-%m-%d")
-    recuperados = []
+    recuperados = list()
 
     for num_f, fila in enumerate(filas[1:], start=2):
         f_pad = fila + [""] * (len(encabezados) - len(fila))
@@ -199,7 +219,7 @@ def cargar_datos_maestros(sheet_id, nombre_hoja, estacion_actual):
                 idx_guias[val] = reg_mem
         caja = datos.get("CARTONSN", "").upper()
         if caja:
-            idx_cajas.setdefault(caja, []).append(reg_mem)
+            idx_cajas.setdefault(caja, list()).append(reg_mem)
 
         if datos.get("OBSERVACION", "").upper() == "DISPONIBLE" and datos.get("FECHA", "") == hoy_str and datos.get("ESTACION", "").upper() == estacion_actual.upper():
             try:
@@ -242,7 +262,7 @@ def guardar_en_google_sheets(sheet_id, nombre_hoja, hist_sheet_id, lote_items, e
     l_obs = col_a_letra(enc_up.index("OBSERVACION") + 1)
     l_est = col_a_letra(enc_up.index("ESTACION") + 1)
 
-    reqs = []
+    reqs = list()
     for it in lote_items:
         f = it["fila_num"]
         reqs.extend([
@@ -270,9 +290,9 @@ def guardar_en_google_sheets(sheet_id, nombre_hoja, hist_sheet_id, lote_items, e
                 ws_dia = doc_hist.add_worksheet(title=fecha_hoy, rows=1000, cols=14)
                 ws_dia.update("A1", [enc_hist])
 
-            filas_nuevas = []
+            filas_nuevas = list()
             for it in lote_items:
-                df = it.get("datos_fila", {})
+                df = it.get("datos_fila", dict())
                 filas_nuevas.append([
                     estacion_actual, it["fecha"], it["hora"],
                     df.get("MAWBSN", "-"), df.get("MAWBLAST", "-"),
@@ -380,7 +400,7 @@ with st.sidebar:
     st.markdown("**4. Etiqueta Canal Rojo**")
     medida_etq = st.selectbox("Medida Etiqueta:", ["100x50 mm", "100x75 mm", "80x50 mm", "60x40 mm", "50x25 mm"], index=0)
     fuente_etq = st.selectbox("Tamaño Letra:", ["Pequeña", "Mediana", "Grande"], index=1)
-    auto_print_rojo = st.checkbox("Abrir ventana de impresión auto en Rojo", value=True)
+    auto_print_rojo = st.checkbox("Imprimir automático al detectar Rojo", value=False)
 
     st.divider()
     if st.button("↻ SINCRONIZAR / CONECTAR", type="primary", use_container_width=True):
@@ -399,9 +419,9 @@ st.markdown(f"""
 <div class="jt-header">
     <div>
         <span class="jt-badge">🖥 {estacion_sel}</span>
-        <span style="font-size:20px; font-weight:800; margin-left:14px;">J&T EXPRESS PERÚ - CONTROL DE PESAJE Y ADUANAS</span>
+        <span style="font-size:19px; font-weight:800; margin-left:14px;">J&T EXPRESS PERÚ - CONTROL DE PESAJE Y ADUANAS</span>
     </div>
-    <div style="font-size:13px; font-weight:700;">{msg_init}</div>
+    <div style="font-size:13px; font-weight:700; color:#FFD600;">{msg_init or "🟢 CONECTADO EN LÍNEA"}</div>
 </div>
 """, unsafe_allow_html=True)
 
@@ -427,22 +447,45 @@ tot_rojos = sum(1 for r in regs if "ROJO" in str(r["canal"]).upper())
 tot_verdes = sum(1 for r in regs if "VERDE" in str(r["canal"]).upper())
 tot_peso = sum(float(r["peso"]) for r in regs)
 
-c1, c2, c3, c4, c5 = st.columns(5)
-c1.markdown(f'<div class="card-metric"><small>GUÍAS ({estacion_sel})</small><h2>{tot_guias}</h2></div>', unsafe_allow_html=True)
-c2.markdown(f'<div class="card-metric"><small>CAJAS MADRE</small><h2 style="color:#FFD600">{tot_cajas}</h2></div>', unsafe_allow_html=True)
-c3.markdown(f'<div class="card-metric"><small>CANAL ROJO</small><h2 style="color:#E50914">{tot_rojos}</h2></div>', unsafe_allow_html=True)
-c4.markdown(f'<div class="card-metric"><small>CANAL VERDE</small><h2 style="color:#00C853">{tot_verdes}</h2></div>', unsafe_allow_html=True)
-c5.markdown(f'<div class="card-metric"><small>PESO TOTAL</small><h2>{tot_peso:.2f} kg</h2></div>', unsafe_allow_html=True)
+col_resumen, col_escaner, col_peso, col_semaforo = st.columns([1.2, 2.3, 1.0, 1.5])
 
-st.write("")
-col_scan, col_res = st.columns([2, 1])
+with col_resumen:
+    st.markdown(f"""
+    <div class="jt-panel" style="border-top: 4px solid #E50914;">
+        <div style="text-align:center; font-size:12px; font-weight:800; color:#A3A3A3; letter-spacing:1px;">
+            RESUMEN ({estacion_sel})
+        </div>
+        <div class="jt-resumen-grid">
+            <div class="jt-mini-box">
+                <span style="font-size:11px; color:#A3A3A3; font-weight:bold;">GUÍAS</span>
+                <span style="font-size:20px; color:#FFFFFF; font-weight:900;">{tot_guias}</span>
+            </div>
+            <div class="jt-mini-box">
+                <span style="font-size:11px; color:#A3A3A3; font-weight:bold;">CAJAS</span>
+                <span style="font-size:20px; color:#FFD600; font-weight:900;">{tot_cajas}</span>
+            </div>
+            <div class="jt-mini-box" style="background-color:#4A0004;">
+                <span style="font-size:11px; color:#FFFFFF; font-weight:bold;">ROJOS</span>
+                <span style="font-size:20px; color:#FFD600; font-weight:900;">{tot_rojos}</span>
+            </div>
+            <div class="jt-mini-box" style="background-color:#003D1A;">
+                <span style="font-size:11px; color:#FFFFFF; font-weight:bold;">VERDES</span>
+                <span style="font-size:20px; color:#00C853; font-weight:900;">{tot_verdes}</span>
+            </div>
+        </div>
+        <div style="text-align:center; margin-top:10px; font-size:12px; color:#A3A3A3;">
+            Acumulado: <b style="color:#FFF;">{tot_peso:.2f} kg</b>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
 
-with col_scan:
+with col_escaner:
     with st.form("form_escaneo", clear_on_submit=True):
-        f_in, f_peso = st.columns([2, 1])
-        codigo_in = f_in.text_input("ESCANEAR CAJA MADRE (cartonSn) O GUÍA (pkgNumber):", placeholder="Pistolea el código y presiona ENTER...")
-        peso_manual = f_peso.number_input("Peso Balanza (kg) [0 = Simular]:", min_value=0.0, max_value=500.0, value=0.0, step=0.01)
-        submitted = st.form_submit_button("⚡ PROCESAR Y REGISTRAR", type="primary", use_container_width=True)
+        st.markdown('<div style="font-size:12px; font-weight:800; color:#A3A3A3; margin-bottom:4px;">ESCANEAR CAJA MADRE (cartonSn) O GUÍA (pkgNumber):</div>', unsafe_allow_html=True)
+        c_cod, c_pes = st.columns([2.2, 1])
+        codigo_in = c_cod.text_input("Código", label_visibility="collapsed", placeholder="Pistolea el código y presiona ENTER...")
+        peso_manual = c_pes.number_input("Peso", label_visibility="collapsed", min_value=0.0, max_value=500.0, value=0.0, step=0.01, help="Deja en 0 para peso simulado")
+        submitted = st.form_submit_button("⚡ PROCESAR Y REGISTRAR PAQUETE", type="primary", use_container_width=True)
 
     if submitted and codigo_in.strip():
         cod = codigo_in.strip().upper()
@@ -453,7 +496,7 @@ with col_scan:
         if cod in st.session_state.indice_cajas:
             hijas = st.session_state.indice_cajas[cod]
             p_unit = round(peso_cap / len(hijas), 3)
-            lote, rojas = [], []
+            lote, rojas = list(), list()
             for h in hijas:
                 d, can = h["datos"], h["canal"]
                 g_h = d.get("PKGNUMBER", "-")
@@ -467,7 +510,7 @@ with col_scan:
 
             st.session_state.cajas_set.add(cod)
             guardar_en_google_sheets(extraer_id_sheet(sheet_maestro_in), hoja_maestro_in.strip(), extraer_id_sheet(sheet_hist_in), lote, estacion_sel)
-            st.session_state.ultimo_resultado = ("ROJO" if rojas else "VERDE", f"CAJA {cod} ({len(hijas)} guías)", f"Peso Total: {peso_cap:.2f} kg ({p_unit:.3f} kg c/u)", rojas)
+            st.session_state.ultimo_resultado = ("ROJO" if rojas else "VERDE", f"CAJA {cod}", f"{len(hijas)} guías ({p_unit:.3f} kg c/u)", peso_cap, rojas)
             st.rerun()
 
         elif cod in st.session_state.indice_guias:
@@ -482,53 +525,104 @@ with col_scan:
             if "ROJO" in can.upper():
                 st.session_state.ultimo_rojo_etiqueta = (d.copy(), f"{peso_cap:.3f} kg", f_str, h_str)
             guardar_en_google_sheets(extraer_id_sheet(sheet_maestro_in), hoja_maestro_in.strip(), extraer_id_sheet(sheet_hist_in), lote, estacion_sel)
-            st.session_state.ultimo_resultado = ("ROJO" if "ROJO" in can.upper() else "VERDE", f"GUÍA {g_real}", f"Peso: {peso_cap:.3f} kg | Consignatario: {cons}", [g_real] if "ROJO" in can.upper() else [])
+            st.session_state.ultimo_resultado = ("ROJO" if "ROJO" in can.upper() else "VERDE", f"GUÍA {g_real}", f"Dest: {cons}", peso_cap, [g_real] if "ROJO" in can.upper() else [])
             st.rerun()
         else:
             st.error(f"❌ Código '{cod}' no encontrado en el Google Sheet Maestro.")
 
-with col_res:
+ultimo_peso_mostrado = st.session_state.ultimo_resultado[3] if st.session_state.ultimo_resultado else 0.0
+
+with col_peso:
+    st.markdown(f"""
+    <div class="jt-peso-box">
+        <div style="font-size:11px; font-weight:800; color:#A3A3A3; letter-spacing:1px;">PESO CAPTURADO</div>
+        <div style="font-size:34px; font-weight:900; color:#E50914; margin-top:8px;">{ultimo_peso_mostrado:.2f} kg</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+with col_semaforo:
     if st.session_state.ultimo_resultado:
-        tipo_c, tit_c, sub_c, lista_r = st.session_state.ultimo_resultado
+        tipo_c, tit_c, sub_c, _, lista_r = st.session_state.ultimo_resultado
         if tipo_c == "ROJO":
-            st.markdown(f'<div class="canal-rojo-box"><h2>⚠ ¡CANAL ROJO! ⚠</h2><h4>{tit_c}</h4><p>{sub_c}</p><b>SEPARAR PAQUETE INMEDIATAMENTE</b></div>', unsafe_allow_html=True)
+            st.markdown(f"""
+            <div class="canal-rojo-box">
+                <div style="font-size:22px; font-weight:900; color:#FFD600;">⚠ ¡CANAL ROJO! ⚠</div>
+                <div style="font-size:15px; font-weight:800; margin:4px 0;">{tit_c}</div>
+                <div style="font-size:12px;">{sub_c}</div>
+                <div style="font-size:12px; font-weight:900; color:#FFD600; margin-top:6px;">SEPARAR INMEDIATAMENTE</div>
+            </div>
+            """, unsafe_allow_html=True)
             components.html("""<script>const u = new SpeechSynthesisUtterance("Atención. Canal rojo detectado. Separar paquete."); u.lang = "es-ES"; window.speechSynthesis.speak(u);</script>""", height=0)
         else:
-            st.markdown(f'<div class="canal-verde-box"><h2>✔ CANAL VERDE</h2><h4>{tit_c}</h4><p>{sub_c}</p><b>PASE LIBRE</b></div>', unsafe_allow_html=True)
+            st.markdown(f"""
+            <div class="canal-verde-box">
+                <div style="font-size:22px; font-weight:900; color:#00C853;">✔ CANAL VERDE</div>
+                <div style="font-size:15px; font-weight:800; margin:4px 0;">{tit_c}</div>
+                <div style="font-size:12px;">{sub_c}</div>
+                <div style="font-size:12px; font-weight:900; margin-top:6px;">PASE LIBRE</div>
+            </div>
+            """, unsafe_allow_html=True)
+    else:
+        st.markdown("""
+        <div class="canal-espera-box">
+            <div style="font-size:12px; font-weight:800; letter-spacing:1px;">ESTADO DE CANAL</div>
+            <div style="font-size:22px; font-weight:900; color:#FFFFFF; margin-top:8px;">ESPERANDO...</div>
+        </div>
+        """, unsafe_allow_html=True)
 
-if st.session_state.ultimo_rojo_etiqueta:
-    df_e, p_e, f_e, h_e = st.session_state.ultimo_rojo_etiqueta
-    w_mm, h_mm = medida_etq.replace(" mm", "").split("x")
-    px_font = {"Pequeña": "11px", "Mediana": "14px", "Grande": "17px"}[fuente_etq]
-    auto_js = "window.print();" if auto_print_rojo else ""
-    html_sticker = f"""
-    <div id="etiqueta" style="width:{w_mm}mm; height:{h_mm}mm; border:2px solid #000; padding:6px; font-family:monospace; font-size:{px_font}; background:#FFF; color:#000;">
-        <b>*** CANAL ROJO ({estacion_sel}) ***</b><br>
-        mawbSn: {df_e.get('MAWBSN','-')}<br>
-        mawbLast: {df_e.get('MAWBLAST','-')}<br>
-        pkgNumber: {df_e.get('PKGNUMBER','-')}<br>
-        twbSn: {df_e.get('TWBSN','-')}<br>
-        cartonSn: {df_e.get('CARTONSN','-')}<br>
-        PESO_RECIBIDO: {p_e}<br>
-        FECHA: {f_e} | HORA: {h_e}
-    </div>
-    <button onclick="window.print()" style="margin-top:6px; padding:6px 14px; background:#E50914; color:#FFF; border:none; border-radius:4px; font-weight:bold; cursor:pointer;">🖨 IMPRIMIR ETIQUETA CANAL ROJO</button>
-    <script>{auto_js}</script>
-    """
-    components.html(html_sticker, height=240)
+st.divider()
 
-st.subheader(f"📋 Registros Escaneados en Turno ({estacion_sel})")
-solo_rojo = st.checkbox("🔍 Filtrar solo Canal Rojo")
+b1, b2, b3 = st.columns([1.2, 1.4, 1.4])
+with b1:
+    solo_rojo = st.checkbox(f"🔍 Ver solo Canal Rojo ({tot_rojos})")
+with b2:
+    if regs:
+        excel_data = generar_excel_bytes(regs, st.session_state.cajas_set, estacion_sel)
+        st.download_button(
+            label="📥 EXPORTAR EXCEL CORPORATIVO J&T",
+            data=excel_data,
+            file_name=f"Reporte_Pesaje_JT_{estacion_sel.replace(' ','_')}_{datetime.now(ZONA_PERU).strftime('%Y%m%d_%H%M')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True
+        )
+with b3:
+    if st.session_state.ultimo_rojo_etiqueta:
+        df_e, p_e, f_e, h_e = st.session_state.ultimo_rojo_etiqueta
+        w_mm, h_mm = medida_etq.replace(" mm", "").split("x")
+        px_font = {"Pequeña": "11px", "Mediana": "14px", "Grande": "17px"}[fuente_etq]
+        auto_js = "imprimirSticker();" if auto_print_rojo else ""
+        html_sticker = f"""
+        <button onclick="imprimirSticker()" style="width:100%; padding:8px 14px; background:#E50914; color:#FFF; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">
+            🖨 IMPRIMIR ETIQUETA CANAL ROJO ({df_e.get('PKGNUMBER','-')})
+        </button>
+        <script>
+        function imprimirSticker() {{
+            const w = window.open('', '_blank', 'width=420,height=320');
+            w.document.write(`
+                <html><body style="margin:0; padding:6px; font-family:monospace; font-size:{px_font}; width:{w_mm}mm; height:{h_mm}mm;">
+                    <b>*** CANAL ROJO ({estacion_sel}) ***</b><br>
+                    mawbSn: {df_e.get('MAWBSN','-')}<br>
+                    mawbLast: {df_e.get('MAWBLAST','-')}<br>
+                    pkgNumber: {df_e.get('PKGNUMBER','-')}<br>
+                    twbSn: {df_e.get('TWBSN','-')}<br>
+                    cartonSn: {df_e.get('CARTONSN','-')}<br>
+                    PESO_RECIBIDO: {p_e}<br>
+                    FECHA: {f_e} | HORA: {h_e}
+                </body></html>
+            `);
+            w.document.close();
+            w.focus();
+            w.print();
+            w.close();
+        }}
+        {auto_js}
+        </script>
+        """
+        components.html(html_sticker, height=45)
+
 if regs:
     df_tabla = pd.DataFrame(regs)[["num", "estacion", "fecha", "hora", "caja", "guia", "consignatario", "peso", "canal", "observacion"]]
     if solo_rojo:
         df_tabla = df_tabla[df_tabla["canal"].str.upper().str.contains("ROJO")]
-    st.dataframe(df_tabla.iloc[::-1], use_container_width=True, hide_index=True)
+    st.dataframe(df_tabla.iloc[::-1], use_container_width=True, hide_index=True, height=380)
 
-    excel_data = generar_excel_bytes(regs, st.session_state.cajas_set, estacion_sel)
-    st.download_button(
-        label="📥 DESCARGAR REPORTE EXCEL CORPORATIVO J&T",
-        data=excel_data,
-        file_name=f"Reporte_Pesaje_JT_{estacion_sel.replace(' ','_')}_{datetime.now(ZONA_PERU).strftime('%Y%m%d_%H%M')}.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    )
