@@ -574,7 +574,7 @@ st.divider()
 
 b1, b2, b3 = st.columns([1.2, 1.4, 1.4])
 with b1:
-    solo_rojo = st.checkbox(f"🔍 Ver solo Canal Rojo ({tot_rojos})")
+    solo_rojo = st.checkbox(f"🔍 Filtrar tabla solo Canal Rojo ({tot_rojos})")
 with b2:
     if regs:
         excel_data = generar_excel_bytes(regs, st.session_state.cajas_set, estacion_sel)
@@ -589,17 +589,20 @@ with b3:
     if st.session_state.ultimo_rojo_etiqueta:
         df_e, p_e, f_e, h_e = st.session_state.ultimo_rojo_etiqueta
         w_mm, h_mm = medida_etq.replace(" mm", "").split("x")
-        px_font = {"Pequeña": "11px", "Mediana": "14px", "Grande": "17px"}[fuente_etq]
-        auto_js = "imprimirSticker();" if auto_print_rojo else ""
+        px_font = {"Pequeña": "10px", "Mediana": "12px", "Grande": "15px"}[fuente_etq]
+        auto_js = "imprimirStickerRapido();" if auto_print_rojo else ""
         html_sticker = f"""
-        <button onclick="imprimirSticker()" style="width:100%; padding:8px 14px; background:#E50914; color:#FFF; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">
-            🖨 IMPRIMIR ETIQUETA CANAL ROJO ({df_e.get('PKGNUMBER','-')})
+        <button onclick="imprimirStickerRapido()" style="width:100%; padding:8px 14px; background:#E50914; color:#FFF; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">
+            🖨 IMPRIMIR ÚLTIMO ROJO ({df_e.get('PKGNUMBER','-')})
         </button>
         <script>
-        function imprimirSticker() {{
-            const w = window.open('', '_blank', 'width=420,height=320');
+        function imprimirStickerRapido() {{
+            const w = window.open('', '_blank', 'width=450,height=350');
             w.document.write(`
-                <html><body style="margin:0; padding:6px; font-family:monospace; font-size:{px_font}; width:{w_mm}mm; height:{h_mm}mm;">
+                <html><head><style>
+                    @page {{ size: {w_mm}mm {h_mm}mm; margin: 0; }}
+                    body {{ margin: 0; padding: 3mm; font-family: monospace; font-size: {px_font}; width: {w_mm}mm; height: {h_mm}mm; box-sizing: border-box; }}
+                </style></head><body>
                     <b>*** CANAL ROJO ({estacion_sel}) ***</b><br>
                     mawbSn: {df_e.get('MAWBSN','-')}<br>
                     mawbLast: {df_e.get('MAWBLAST','-')}<br>
@@ -612,17 +615,83 @@ with b3:
             `);
             w.document.close();
             w.focus();
-            w.print();
-            w.close();
+            setTimeout(() => {{ w.print(); w.close(); }}, 200);
         }}
         {auto_js}
         </script>
         """
         components.html(html_sticker, height=45)
 
+# GESTOR DE IMPRESIÓN MÚLTIPLE DE CANAL ROJO (UNO O VARIOS EN LA MISMA HOJA)
+lista_rojos_turno = [r for r in regs if "ROJO" in str(r["canal"]).upper()]
+if lista_rojos_turno:
+    with st.expander(f"🖨 LISTA DE CANAL ROJO ({len(lista_rojos_turno)}) — ELEGIR UNO O VARIOS PARA IMPRIMIR EN LA MISMA HOJA", expanded=False):
+        col_sel_all, col_info_imp = st.columns([1.2, 2.8])
+        seleccionar_todos = col_sel_all.checkbox("☑ Seleccionar TODOS los Canal Rojo", value=True)
+        modo_hoja = col_info_imp.radio(
+            "Formato de impresión:",
+            ["Continuo en la misma hoja (A4 / Rollo continuo)", "1 etiqueta por página (Salto automático Zebra)"],
+            horizontal=True
+        )
+
+        opciones_map = {
+            f"{r['guia']}  |  Caja: {r['caja']}  |  Peso: {float(r['peso']):.3f} kg  |  {r['consignatario']}": r
+            for r in reversed(lista_rojos_turno)
+        }
+        etiquetas_claves = list(opciones_map.keys())
+        seleccionadas = st.multiselect(
+            "Elige las guías en Canal Rojo que deseas imprimir:",
+            options=etiquetas_claves,
+            default=etiquetas_claves if seleccionar_todos else []
+        )
+
+        if seleccionadas:
+            w_mm, h_mm = medida_etq.replace(" mm", "").split("x")
+            px_font = {"Pequeña": "10px", "Mediana": "12px", "Grande": "15px"}[fuente_etq]
+            salto_css = "page-break-after: always;" if "Salto automático" in modo_hoja else "margin-bottom: 4mm; border: 1.5px dashed #000;"
+
+            bloques_html = ""
+            for clave_sel in seleccionadas:
+                reg_sel = opciones_map[clave_sel]
+                df_s = reg_sel.get("datos_fila") or {}
+                bloques_html += f"""
+                <div class="sticker-item" style="width:{w_mm}mm; min-height:{h_mm}mm; padding:3mm; font-family:monospace; font-size:{px_font}; box-sizing:border-box; {salto_css}">
+                    <b>*** CANAL ROJO ({reg_sel.get('estacion', estacion_sel)}) ***</b><br>
+                    mawbSn: {df_s.get('MAWBSN', '-')}<br>
+                    mawbLast: {df_s.get('MAWBLAST', '-')}<br>
+                    pkgNumber: {df_s.get('PKGNUMBER', reg_sel['guia'])}<br>
+                    twbSn: {df_s.get('TWBSN', '-')}<br>
+                    cartonSn: {df_s.get('CARTONSN', reg_sel['caja'])}<br>
+                    PESO_RECIBIDO: {float(reg_sel['peso']):.3f} kg<br>
+                    FECHA: {reg_sel['fecha']} | HORA: {reg_sel['hora']}
+                </div>
+                """
+
+            html_lote = f"""
+            <button onclick="imprimirLoteRojo()" style="padding:10px 22px; background:#E50914; color:#FFF; border:none; border-radius:6px; font-weight:bold; font-size:14px; cursor:pointer;">
+                🖨 IMPRIMIR {len(seleccionadas)} ETIQUETA(S) SELECCIONADA(S)
+            </button>
+            <script>
+            function imprimirLoteRojo() {{
+                const w = window.open('', '_blank', 'width=650,height=600');
+                w.document.write(`
+                    <html><head><style>
+                        body {{ margin: 4mm; padding: 0; background: #FFF; color: #000; }}
+                        .sticker-item:last-child {{ page-break-after: auto !important; }}
+                    </style></head><body>
+                        {bloques_html}
+                    </body></html>
+                `);
+                w.document.close();
+                w.focus();
+                setTimeout(() => {{ w.print(); w.close(); }}, 250);
+            }}
+            </script>
+            """
+            components.html(html_lote, height=55)
+
 if regs:
     df_tabla = pd.DataFrame(regs)[["num", "estacion", "fecha", "hora", "caja", "guia", "consignatario", "peso", "canal", "observacion"]]
     if solo_rojo:
         df_tabla = df_tabla[df_tabla["canal"].str.upper().str.contains("ROJO")]
     st.dataframe(df_tabla.iloc[::-1], use_container_width=True, hide_index=True, height=380)
-
