@@ -389,7 +389,7 @@ with st.sidebar:
     st.markdown("**2. Google Sheets**")
     sheet_maestro_in = st.text_input("Link/ID Sheet Maestro:", value="15e-h9tVYYb58n8rj0uVgbGBs2Xdt6RgoX_M70KBa7Sw", key="cfg_sheet_id")
     hoja_maestro_in = st.text_input("Nombre Pestaña Maestro:", value="Hoja 1")
-    sheet_hist_in = st.text_input("Link/ID Sheet Historial Diario (Nuevo):", value="", placeholder="Pega aquí el link del Sheet nuevo")
+    sheet_hist_in = st.text_input("Link/ID Sheet Historial Diario (Nuevo):", value="1QRuiH_ozr5sgXYRJ3rBkpqWoOjEYOEujKK4kicJg0FE")
 
     st.divider()
     st.markdown("**3. Balanza y Tolerancia**")
